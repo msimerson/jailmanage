@@ -419,8 +419,7 @@ jail_send()
 		else
 			echo "creating local snapshot"
 			if jail_is_running "$_jail_name"; then
-				service jail stop "$_jail_name"
-				_stopped=1
+				service jail stop "$_jail_name" && _stopped=1
 			fi
 			sleep 1
 			echo "  zfs snapshot $_snap@$TODAY"
