@@ -112,3 +112,23 @@
   [ "$output" = "14.1-RELEASE-p5" ]
   [ ! -e "$BATS_TEST_TMPDIR/ran" ]
 }
+
+@test "jail_conf_block matches the jail name literally" {
+  source ./jailmanage.sh test
+  printf 'webX1 {\n  path = "/wrong";\n}\nweb.1 {\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web.1 "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}
+
+@test "jail_conf_block does not match a jail name prefix" {
+  source ./jailmanage.sh test
+  printf 'webmail {\n  path = "/wrong";\n}\nweb{\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}

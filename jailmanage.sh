@@ -469,6 +469,14 @@ check_sudo()
 	fi
 }
 
+jail_conf_block()
+{
+	awk -v name="$1" '
+		($1 == name && $2 == "{") || $1 == name "{" { found = 1 }
+		found { print; if ($0 ~ /}/) exit }
+	' "$2"
+}
+
 jail_root_path()
 {
 	local _name="$1"
@@ -480,9 +488,7 @@ jail_root_path()
 	fi
 
 	if [ -z "$_path" ] && [ -f /etc/jail.conf ]; then
-		# look for a path declaration in jail.conf declaration block
-		_path=$(grep -A10 -E "^${_name}[[:space:]]*\{" /etc/jail.conf \
-			| awk '{if ($0 ~ /{/) {found=1;} if (found) {print; if ($0 ~ /}/) { exit;}}}' \
+		_path=$(jail_conf_block "$_name" /etc/jail.conf \
 			| grep -E '^[[:space:]]*path' \
 			| cut -f2 -d= | cut -f2 -d'"')
 	fi
