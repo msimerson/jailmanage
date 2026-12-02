@@ -472,12 +472,29 @@ check_sudo()
 	fi
 }
 
+# sets block_name on the line that opens a jail block: "name {", "name{",
+# or "name" alone with "{" on the next non-blank line
+# shellcheck disable=SC2016
+_JAIL_CONF_HEADER_AWK='
+	{ block_name = "" }
+	$1 ~ /^#/ { next }
+	pending != "" && NF { if ($1 ~ /^{/) block_name = pending; pending = "" }
+	$1 ~ /^[^#{};="$*]+$/ && $2 ~ /^{/ { block_name = $1 }
+	$1 ~ /^[^#{};="$*]+{/ { block_name = $1; sub(/{.*/, "", block_name) }
+	NF == 1 && $1 ~ /^[^#{};="$*]+$/ { pending = $1 }
+'
+
+jail_conf_names()
+{
+	awk "$_JAIL_CONF_HEADER_AWK"'
+		block_name != "" { print block_name }
+	' "$1"
+}
+
 jail_conf_block()
 {
-	awk -v name="$1" '
-		!found && pending && NF { if ($1 ~ /^{/) found = 1; else pending = 0 }
-		!found && (($1 == name && $2 ~ /^{/) || $1 == name "{") { found = 1 }
-		!found && $1 == name && NF == 1 { pending = 1; next }
+	awk -v name="$1" "$_JAIL_CONF_HEADER_AWK"'
+		block_name == name { found = 1 }
 		found { print; if ($0 ~ /}/) exit }
 	' "$2"
 }
@@ -604,7 +621,7 @@ _get_all_jails()
 
 	if [ -f "/etc/jail.conf" ];
 	then
-		DEFINED_JAILS=$(awk '$1 !~ /^#/ && $2 == "{" {print $1}' < /etc/jail.conf)
+		DEFINED_JAILS=$(jail_conf_names /etc/jail.conf)
 		for _j in ${DEFINED_JAILS}
 		do
 			if [ -d "$(jail_root_path "$_j")" ]; then

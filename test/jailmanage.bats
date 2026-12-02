@@ -160,3 +160,30 @@
   [[ "$output" == *"skipping evil"* ]]
   [[ "$output" != *"freebsd-update -b"* ]]
 }
+
+@test "jail_conf_names lists jails in each declaration layout" {
+  source ./jailmanage.sh test
+  cat > "$BATS_TEST_TMPDIR/jail.conf" <<'CONF'
+# comment {
+exec.start = "/bin/sh /etc/rc";
+path = "/jails/${name}";
+persist;
+
+dns {
+  path = "/jails/dns";
+}
+web.1{
+  path = "/jails/web.1";
+}
+mail
+
+{
+  path = "/jails/mail";
+}
+#old {
+#}
+CONF
+  run jail_conf_names "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'dns\nweb.1\nmail')" ]
+}
