@@ -224,10 +224,14 @@ jail_update_one()
 	local HOST_VER JAIL_VER HOST_MAJ_VER JAIL_MAJ_VER
 	HOST_VER=$(/bin/freebsd-version -u)
 	JAIL_VER=$(jail_userland_version "$_jail" "$_jrpath")
-	if [ -z "$JAIL_VER" ]; then
-		echo "skipping $_jail, unable to determine its FreeBSD version"
-		return
-	fi
+	# JAIL_VER comes from inside the jail and is expanded unquoted into
+	# host-side freebsd-update commands, so it must be a single plain token
+	case "$JAIL_VER" in
+		'' | *[!A-Za-z0-9.-]* )
+			echo "skipping $_jail, unable to determine its FreeBSD version"
+			return
+		;;
+	esac
 	HOST_MAJ_VER=$(echo "$HOST_VER" | /usr/bin/cut -f1-2 -d'-')
 	JAIL_MAJ_VER=$(echo "$JAIL_VER" | /usr/bin/cut -f1-2 -d'-')
 
@@ -471,7 +475,9 @@ check_sudo()
 jail_conf_block()
 {
 	awk -v name="$1" '
-		($1 == name && $2 == "{") || $1 == name "{" { found = 1 }
+		!found && pending && NF { if ($1 ~ /^{/) found = 1; else pending = 0 }
+		!found && (($1 == name && $2 ~ /^{/) || $1 == name "{") { found = 1 }
+		!found && $1 == name && NF == 1 { pending = 1; next }
 		found { print; if ($0 ~ /}/) exit }
 	' "$2"
 }

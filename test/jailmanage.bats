@@ -132,3 +132,31 @@
   [[ "$output" == *"/right"* ]]
   [[ "$output" != *"/wrong"* ]]
 }
+
+@test "jail_conf_block finds a block whose brace is on the next line" {
+  source ./jailmanage.sh test
+  printf 'webmail\n{\n  path = "/wrong";\n}\nweb\n\n{\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}
+
+@test "jail_conf_block ignores a bare name not followed by a brace" {
+  source ./jailmanage.sh test
+  printf 'web\nother {\n  path = "/wrong";\n}\n' > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "jail_update_one refuses a jail version that injects options" {
+  source ./jailmanage.sh test
+  jail_root_path() { echo "$BATS_TEST_TMPDIR"; }
+  jail_userland_version() { echo "14.1-RELEASE-p5 -b /"; }
+  SUDO=echo
+  run jail_update_one evil
+  [[ "$output" == *"skipping evil"* ]]
+  [[ "$output" != *"freebsd-update -b"* ]]
+}
