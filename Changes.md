@@ -1,5 +1,14 @@
 ## Changes
 
+### Unreleased
+
+- all: run a command in each jail, ex: `jailmanage all pkg install -y pkg`
+- send: restart the jail only if send stopped it (was inverted)
+- update: get jail version via jexec, or by reading (not running) freebsd-version
+- jail_root_path: match the exact jail name in /etc/jail.conf (was prefix)
+- clean, mergemaster: find root path of jails with - or . in their names
+- get_all_jails: don't report failure or consult ezjail when jail.conf.d has jails
+
 ### 2026-06-10
 
 - send: improved; restart jail if it was stopped

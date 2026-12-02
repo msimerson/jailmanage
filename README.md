@@ -23,7 +23,7 @@ $ jailmanage
 
  jailname has several special jail names:
 
- all         - consecutively log into each jail
+ all [cmd]   - log into each jail, or run cmd in each jail
  audit       - run 'pkg audit' in each jail
  vulnerable  - drop into each jail with vulnerable packages
  versions    - report versions of each jail
@@ -38,6 +38,20 @@ $ jailmanage
 
 ```sh
 jailmanage all
+```
+
+### Run a command in each jail
+
+```sh
+jailmanage all pkg install -y pkg
+```
+
+Runs the command with `jexec -l` in each running jail, continuing past
+failures and listing the jails where it failed at the end. The command is not
+run through a shell, so wrap pipes, `&&` and redirects in `sh -c`:
+
+```sh
+jailmanage all sh -c 'pkg update && pkg upgrade -y'
 ```
 
 ### Report OS version of each jail

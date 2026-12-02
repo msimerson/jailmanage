@@ -71,3 +71,119 @@
   [[ "$output" == *libfoo-1.0* ]]
   [[ "$output" != *"is vulnerable"* ]]
 }
+
+@test "jail_exec_all runs the command in each running jail" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="dns web"; }
+  SUDO=echo
+  run jail_exec_all pkg install -y pkg
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/usr/sbin/jexec -l dns pkg install -y pkg"* ]]
+  [[ "$output" == *"/usr/sbin/jexec -l web pkg install -y pkg"* ]]
+}
+
+@test "jail_exec_all reports only the jails where the command failed" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="dns web mail"; }
+  _fail_in_web() { [ "$3" != web ]; }
+  SUDO=_fail_in_web
+  run jail_exec_all true
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed in: web"* ]]
+}
+
+@test "jail_exec_all fails when no jails are running" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS=""; }
+  run jail_exec_all true
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no running jails"* ]]
+}
+
+@test "jail_userland_version reads a stopped jail's version without running it" {
+  source ./jailmanage.sh test
+  jail_is_running() { return 1; }
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\ntouch "%s/ran"\nUSERLAND_VERSION="14.1-RELEASE-p5"\n' "$BATS_TEST_TMPDIR" \
+    > "$BATS_TEST_TMPDIR/bin/freebsd-version"
+  chmod 755 "$BATS_TEST_TMPDIR/bin/freebsd-version"
+  run jail_userland_version stopped "$BATS_TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "14.1-RELEASE-p5" ]
+  [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+}
+
+@test "jail_conf_block matches the jail name literally" {
+  source ./jailmanage.sh test
+  printf 'webX1 {\n  path = "/wrong";\n}\nweb.1 {\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web.1 "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}
+
+@test "jail_conf_block does not match a jail name prefix" {
+  source ./jailmanage.sh test
+  printf 'webmail {\n  path = "/wrong";\n}\nweb{\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}
+
+@test "jail_conf_block finds a block whose brace is on the next line" {
+  source ./jailmanage.sh test
+  printf 'webmail\n{\n  path = "/wrong";\n}\nweb\n\n{\n  path = "/right";\n}\n' \
+    > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/right"* ]]
+  [[ "$output" != *"/wrong"* ]]
+}
+
+@test "jail_conf_block ignores a bare name not followed by a brace" {
+  source ./jailmanage.sh test
+  printf 'web\nother {\n  path = "/wrong";\n}\n' > "$BATS_TEST_TMPDIR/jail.conf"
+  run jail_conf_block web "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "jail_update_one refuses a jail version that injects options" {
+  source ./jailmanage.sh test
+  jail_root_path() { echo "$BATS_TEST_TMPDIR"; }
+  jail_userland_version() { echo "14.1-RELEASE-p5 -b /"; }
+  SUDO=echo
+  run jail_update_one evil
+  [[ "$output" == *"skipping evil"* ]]
+  [[ "$output" != *"freebsd-update -b"* ]]
+}
+
+@test "jail_conf_names lists jails in each declaration layout" {
+  source ./jailmanage.sh test
+  cat > "$BATS_TEST_TMPDIR/jail.conf" <<'CONF'
+# comment {
+exec.start = "/bin/sh /etc/rc";
+path = "/jails/${name}";
+persist;
+
+dns {
+  path = "/jails/dns";
+}
+web.1{
+  path = "/jails/web.1";
+}
+mail
+
+{
+  path = "/jails/mail";
+}
+#old {
+#}
+CONF
+  run jail_conf_names "$BATS_TEST_TMPDIR/jail.conf"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'dns\nweb.1\nmail')" ]
+}

@@ -18,7 +18,7 @@ usage() {
 	echo " "
 	echo " jailname has several special jail names:"
 	echo " "
-	echo " all         - consecutively log into each jail"
+	echo " all [cmd]   - log into each jail, or run cmd in each jail"
 	echo " audit       - run 'pkg audit' in each jail"
 	echo " vulnerable  - drop into each jail with vulnerable packages"
 	echo " versions    - report versions of each jail"
@@ -90,6 +90,37 @@ jail_manage()
 	check_tripwire "$_jail" "$_jrpath"
 }
 
+jail_manage_all()
+{
+	_get_running_jails
+	for _j in $RUNNING_JAILS;
+	do
+		jail_manage "$_j"
+	done
+}
+
+jail_exec_all()
+{
+	local _failed=''
+
+	_get_running_jails
+	if [ -z "$RUNNING_JAILS" ]; then
+		echo "no running jails" >&2
+		return 1
+	fi
+
+	for _j in $RUNNING_JAILS;
+	do
+		echo "==> $_j: $*"
+		$SUDO /usr/sbin/jexec -l "$_j" "$@" || _failed="$_failed $_j"
+	done
+
+	if [ -n "$_failed" ]; then
+		echo "failed in:$_failed" >&2
+		return 1
+	fi
+}
+
 jail_mergemaster()
 {
 	_get_all_jails
@@ -97,7 +128,7 @@ jail_mergemaster()
 	do
 		echo "Doing mergemaster for jail $_j"
 
-		local _jrpath; _jrpath=$(jail_root_path "$(fix_jailname "$_j")")
+		local _jrpath; _jrpath=$(jail_root_path "$_j")
 
 		local CMD="mergemaster -FU -D $_jrpath"
 		echo "$SUDO $CMD"
@@ -158,6 +189,20 @@ check_tripwire()
 		"$_jaildir/var/db/tripwire/report/$_last_report"
 }
 
+jail_userland_version()
+{
+	local _jail="$1"
+	local _jrpath="$2"
+
+	if jail_is_running "$_jail"; then
+		$SUDO /usr/sbin/jexec "$_jail" /bin/freebsd-version -u
+		return
+	fi
+
+	# read, never execute: the jail's root can rewrite this script
+	sed -n 's/^USERLAND_VERSION="\(.*\)"$/\1/p' "$_jrpath/bin/freebsd-version"
+}
+
 jail_update_one()
 {
 	local _jail="$1"
@@ -176,22 +221,28 @@ jail_update_one()
 
 	echo "freebsd-update for jail $_jail"
 
-	local HOST_MAJ_VER JAIL_MAJ_VER
-	HOST_MAJ_VER=$(/bin/freebsd-version | /usr/bin/cut -f1-2 -d'-')
-	JAIL_MAJ_VER=$("$_jrpath/bin/freebsd-version" | /usr/bin/cut -f1-2 -d'-')
+	local HOST_VER JAIL_VER HOST_MAJ_VER JAIL_MAJ_VER
+	HOST_VER=$(/bin/freebsd-version -u)
+	JAIL_VER=$(jail_userland_version "$_jail" "$_jrpath")
+	# JAIL_VER comes from inside the jail and is expanded unquoted into
+	# host-side freebsd-update commands, so it must be a single plain token
+	case "$JAIL_VER" in
+		'' | *[!A-Za-z0-9.-]* )
+			echo "skipping $_jail, unable to determine its FreeBSD version"
+			return
+		;;
+	esac
+	HOST_MAJ_VER=$(echo "$HOST_VER" | /usr/bin/cut -f1-2 -d'-')
+	JAIL_MAJ_VER=$(echo "$JAIL_VER" | /usr/bin/cut -f1-2 -d'-')
 
 	local _fuconf="$_jrpath/etc/freebsd-update.conf"
-	local _running; _running=$(chroot "$_jrpath" /bin/freebsd-version)
-	local _update="/usr/sbin/freebsd-update -b $_jrpath --currently-running $_running -f $_fuconf"
+	local _update="/usr/sbin/freebsd-update -b $_jrpath --currently-running $JAIL_VER -f $_fuconf"
 
 	if [ "$HOST_MAJ_VER" = "$JAIL_MAJ_VER" ];
 	then
 		echo "$SUDO $_update fetch install"
 		$SUDO env PAGER=cat $_update fetch install
 	else
-		local HOST_VER JAIL_VER
-		HOST_VER=$(/bin/freebsd-version)
-		JAIL_VER=$("$_jrpath/bin/freebsd-version")
 		echo "   jail $_jail at version $JAIL_VER"
 
 		if [ "$HOST_VER" = "$JAIL_VER" ];
@@ -231,7 +282,7 @@ jail_cleanup()
 		echo "    $SUDO pkg --jail $_j clean -yaq"
 		$SUDO pkg --jail $_j clean -yaq
 
-		_jrpath=$(jail_root_path "$(fix_jailname "$_j")")
+		_jrpath=$(jail_root_path "$_j")
 
 		DIRS="/var/db/freebsd-update /var/cache/pkg"
 		for dir in $DIRS
@@ -358,8 +409,7 @@ jail_send()
 	local TODAY
 	TODAY=$(date +%Y-%m-%d)
 
-	jail_is_running "$_jail_name"
-	_was_running=$?
+	local _stopped=''
 
 	echo "checking for local snapshots"
 	for _m in $MOUNTS; do
@@ -373,7 +423,7 @@ jail_send()
 		else
 			echo "creating local snapshot"
 			if jail_is_running "$_jail_name"; then
-				service jail stop "$_jail_name"
+				service jail stop "$_jail_name" && _stopped=1
 			fi
 			sleep 1
 			echo "  zfs snapshot $_snap@$TODAY"
@@ -381,7 +431,7 @@ jail_send()
 		fi
 	done
 
-	if [ "$_was_running" = "1" ]; then
+	if [ -n "$_stopped" ]; then
 		service jail start "$_jail_name"
 	fi
 
@@ -422,6 +472,33 @@ check_sudo()
 	fi
 }
 
+# sets block_name on the line that opens a jail block: "name {", "name{",
+# or "name" alone with "{" on the next non-blank line
+# shellcheck disable=SC2016
+_JAIL_CONF_HEADER_AWK='
+	{ block_name = "" }
+	$1 ~ /^#/ { next }
+	pending != "" && NF { if ($1 ~ /^{/) block_name = pending; pending = "" }
+	$1 ~ /^[^#{};="$*]+$/ && $2 ~ /^{/ { block_name = $1 }
+	$1 ~ /^[^#{};="$*]+{/ { block_name = $1; sub(/{.*/, "", block_name) }
+	NF == 1 && $1 ~ /^[^#{};="$*]+$/ { pending = $1 }
+'
+
+jail_conf_names()
+{
+	awk "$_JAIL_CONF_HEADER_AWK"'
+		block_name != "" { print block_name }
+	' "$1"
+}
+
+jail_conf_block()
+{
+	awk -v name="$1" "$_JAIL_CONF_HEADER_AWK"'
+		block_name == name { found = 1 }
+		found { print; if ($0 ~ /}/) exit }
+	' "$2"
+}
+
 jail_root_path()
 {
 	local _name="$1"
@@ -433,9 +510,7 @@ jail_root_path()
 	fi
 
 	if [ -z "$_path" ] && [ -f /etc/jail.conf ]; then
-		# look for a path declaration in jail.conf declaration block
-		_path=$(grep -A10 "^$_name" /etc/jail.conf \
-			| awk '{if ($0 ~ /{/) {found=1;} if (found) {print; if ($0 ~ /}/) { exit;}}}' \
+		_path=$(jail_conf_block "$_name" /etc/jail.conf \
 			| grep -E '^[[:space:]]*path' \
 			| cut -f2 -d= | cut -f2 -d'"')
 	fi
@@ -535,28 +610,27 @@ _get_all_jails()
 {
 	ALL_JAILS=""
 
-	if [ -d "/etc/jail.conf.d" ]; then
-		DEFINED_JAILS=$(ls /etc/jail.conf.d/*.conf)
+	for _f in /etc/jail.conf.d/*.conf
+	do
+		[ -f "$_f" ] || continue
+		_j=$(basename "$_f" .conf)
+		if [ -d "$(jail_root_path "$_j")" ]; then
+			ALL_JAILS="${ALL_JAILS} ${_j}"
+		fi
+	done
+
+	if [ -f "/etc/jail.conf" ];
+	then
+		DEFINED_JAILS=$(jail_conf_names /etc/jail.conf)
 		for _j in ${DEFINED_JAILS}
 		do
-			_j=$(basename "$_j" .conf)
-			if [ -d "$(jail_root_path $_j)" ]; then
+			if [ -d "$(jail_root_path "$_j")" ]; then
 				ALL_JAILS="${ALL_JAILS} ${_j}"
 			fi
 		done
 	fi
 
-	if [ -f "/etc/jail.conf" ];
-	then
-		DEFINED_JAILS=$(awk '$1 !~ /^#/ && $2 == "{" {print $1}' < /etc/jail.conf)
-		for _j in ${DEFINED_JAILS}
-		do
-			if [ -d "$(jail_root_path $_j)" ]; then
-				ALL_JAILS="${ALL_JAILS} ${_j}"
-			fi
-		done
-		return
-	fi
+	if [ -n "$ALL_JAILS" ]; then return; fi
 
 	if [ -d "/usr/local/etc/ezjail" ];
 	then
@@ -599,11 +673,12 @@ fi
 
 case "$1" in
 	"all")
-		_get_running_jails
-		for _j in $RUNNING_JAILS;
-		do
-			jail_manage "$_j"
-		done
+		shift
+		if [ -z "$1" ]; then
+			jail_manage_all
+		else
+			jail_exec_all "$@"
+		fi
 	;;
 	"audit"       ) jail_audit "$2"   ;;
 	"vulnerable"  ) jail_vulnerable   ;;
