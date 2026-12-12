@@ -23,7 +23,7 @@
 
 @test "usage lists each target" {
   run ./jailmanage.sh
-  for _t in all audit vulnerable versions update clean send mergemaster selfupgrade; do
+  for _t in all audit audit:fix vulnerable versions update clean send mergemaster selfupgrade; do
     [[ "$output" == *"$_t"* ]]
   done
 }
@@ -70,6 +70,65 @@
   [ "$status" -eq 1 ]
   [[ "$output" == *libfoo-1.0* ]]
   [[ "$output" != *"is vulnerable"* ]]
+}
+
+# pkg audit reports web's packages as vulnerable until pkg upgrade runs there
+_fake_pkg() {
+  case "$4" in
+    audit)
+      if [ "$3" = web ] && [ ! -e "$BATS_TEST_TMPDIR/upgraded" ]; then
+        printf 'libfoo-1.0 is vulnerable:\npy311-bar-2.3_1 is vulnerable:\n'
+        return 1
+      fi
+      ;;
+    upgrade)
+      echo "$@"
+      [ -n "$FAKE_PKG_NO_FIX" ] || touch "$BATS_TEST_TMPDIR/upgraded"
+      ;;
+  esac
+}
+
+@test "jail_audit_fix upgrades each vulnerable package in each jail" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="dns web"; }
+  SUDO=_fake_pkg
+  run jail_audit_fix
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pkg -j web upgrade -y libfoo"* ]]
+  [[ "$output" == *"pkg -j web upgrade -y py311-bar"* ]]
+  [[ "$output" != *"-j dns"* ]]
+}
+
+@test "jail_audit_fix only fixes the named jail" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="dns web"; }
+  SUDO=_fake_pkg
+  run jail_audit_fix dns
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"upgrade"* ]]
+}
+
+@test "jail_audit_fix fails when packages are still vulnerable after upgrade" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="web"; }
+  SUDO=_fake_pkg
+  FAKE_PKG_NO_FIX=1
+  run jail_audit_fix
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"web still vulnerable"* ]]
+  [[ "$output" == *"libfoo"* ]]
+  [[ "$output" == *"not fixed: web"* ]]
+}
+
+@test "jail_audit_fix fails when pkg audit fails" {
+  source ./jailmanage.sh test
+  _get_running_jails() { RUNNING_JAILS="web"; }
+  _audit_fails() { [ "$4" = audit ] && return 1; echo "$@"; }
+  SUDO=_audit_fails
+  run jail_audit_fix
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"web: pkg audit failed"* ]]
+  [[ "$output" != *"upgrade"* ]]
 }
 
 @test "jail_exec_all runs the command in each running jail" {

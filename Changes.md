@@ -2,6 +2,9 @@
 
 ### Unreleased
 
+### 2026-12-11
+
+- audit:fix: pkg upgrade each vulnerable package in each jail
 - all: run a command in each jail, ex: `jailmanage all pkg install -y pkg`
 - send: restart the jail only if send stopped it (was inverted)
 - update: get jail version via jexec, or by reading (not running) freebsd-version

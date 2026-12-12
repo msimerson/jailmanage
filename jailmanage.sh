@@ -20,6 +20,7 @@ usage() {
 	echo " "
 	echo " all [cmd]   - log into each jail, or run cmd in each jail"
 	echo " audit       - run 'pkg audit' in each jail"
+	echo " audit:fix   - pkg upgrade each vulnerable package in each jail"
 	echo " vulnerable  - drop into each jail with vulnerable packages"
 	echo " versions    - report versions of each jail"
 	echo " update      - run freebsd-update in each jail"
@@ -335,6 +336,72 @@ jail_audit_one()
 		echo "$r" | grep 'is vulnerable' | sed 's/ is vulnerable://' | sed -E 's/^[[:space:]]*/\t/'
 		return 1
 	fi
+}
+
+jail_audit_fix()
+{
+	local _jails="$1"
+	local _failed=''
+
+	if [ -z "$_jails" ]; then
+		_get_running_jails
+		_jails="$RUNNING_JAILS"
+	fi
+
+	for _j in $_jails;
+	do
+		jail_audit_fix_one "$_j" || _failed="$_failed $_j"
+	done
+
+	if [ -n "$_failed" ]; then
+		echo "not fixed:$_failed" >&2
+		return 1
+	fi
+}
+
+jail_audit_fix_one()
+{
+	local _j="$1"
+	local _vulns
+
+	_vulns=$(_vulnerable_pkg_names "$_j") || return 1
+	if [ -z "$_vulns" ]; then
+		printf "✅   %s\n" "$_j"
+		return 0
+	fi
+
+	for _pkg in $_vulns;
+	do
+		echo "==> $_j: pkg upgrade -y $_pkg"
+		$SUDO pkg -j "$_j" upgrade -y "$_pkg"
+	done
+
+	# pkg upgrade exits 0 when the repo has no fixed version yet
+	_vulns=$(_vulnerable_pkg_names "$_j") || return 1
+	if [ -n "$_vulns" ]; then
+		printf "⚠️    %s still vulnerable:\n" "$_j"
+		echo "$_vulns" | sed -E 's/^/\t/'
+		return 1
+	fi
+	printf "✅   %s\n" "$_j"
+}
+
+_vulnerable_pkg_names()
+{
+	local _report
+	_report=$($SUDO pkg --jail "$1" audit -F) && return 0
+
+	local _names
+	_names=$(echo "$_report" \
+		| grep 'is vulnerable' \
+		| sed -E -e 's/ is vulnerable:.*//' -e 's/^[[:space:]]*//' -e 's/-[^-]+$//' \
+		| sort -u)
+
+	if [ -z "$_names" ]; then
+		echo "$1: pkg audit failed" >&2
+		return 1
+	fi
+	echo "$_names"
 }
 
 jail_update()
@@ -681,6 +748,7 @@ case "$1" in
 		fi
 	;;
 	"audit"       ) jail_audit "$2"   ;;
+	"audit:fix"   ) jail_audit_fix "$2" ;;
 	"vulnerable"  ) jail_vulnerable   ;;
 	"update"      ) jail_update "$2"  ;;
 	"versions"    ) _version_report   ;;

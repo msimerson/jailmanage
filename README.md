@@ -25,6 +25,7 @@ $ jailmanage
 
  all [cmd]   - log into each jail, or run cmd in each jail
  audit       - run 'pkg audit' in each jail
+ audit:fix   - pkg upgrade each vulnerable package in each jail
  vulnerable  - drop into each jail with vulnerable packages
  versions    - report versions of each jail
  update      - run freebsd-update in each jail
@@ -111,7 +112,15 @@ v: 2026-06-10
 	mongodb80-8.0.12_10
 ```
 
-To then log into each jail that has vulnerable packages:
+To upgrade each vulnerable package (`pkg upgrade -y $pkg`) in every running
+jail, or in only the named jail, then audit again and report anything still
+vulnerable:
+
+```sh
+jailmanage audit:fix [jail name]
+```
+
+To instead log into each jail that has vulnerable packages:
 
 ```sh
 jailmanage vulnerable
