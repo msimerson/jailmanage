@@ -13,6 +13,9 @@ SUDO=''
 ZFS_DATA_MNT="/data"
 ZFS_JAIL_MNT=${ZFS_JAIL_MNT:="/jails"}
 
+# skip downloading the repo file listing (used only by pkg rwhich), slow to process
+export PKG_RWHICH_DATABASE=NO
+
 usage() {
 	echo "   usage: $0 [ jailname ]"
 	echo " "
@@ -373,7 +376,8 @@ jail_audit_fix_one()
 	for _pkg in $_vulns;
 	do
 		echo "==> $_j: pkg upgrade -y $_pkg"
-		$SUDO pkg -j "$_j" upgrade -y "$_pkg"
+		# -o because sudo drops the PKG_RWHICH_DATABASE export
+		$SUDO pkg -o PKG_RWHICH_DATABASE=NO -j "$_j" upgrade -y "$_pkg"
 	done
 
 	# pkg upgrade exits 0 when the repo has no fixed version yet

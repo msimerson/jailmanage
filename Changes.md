@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- pkg: skip the rwhich file listing download (PKG_RWHICH_DATABASE=NO)
+
 ### 2026-12-11
 
 - audit:fix: pkg upgrade each vulnerable package in each jail

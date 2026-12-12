@@ -74,14 +74,14 @@
 
 # pkg audit reports web's packages as vulnerable until pkg upgrade runs there
 _fake_pkg() {
-  case "$4" in
-    audit)
-      if [ "$3" = web ] && [ ! -e "$BATS_TEST_TMPDIR/upgraded" ]; then
+  case "$*" in
+    *" audit "*)
+      if [[ "$*" == *" web audit "* ]] && [ ! -e "$BATS_TEST_TMPDIR/upgraded" ]; then
         printf 'libfoo-1.0 is vulnerable:\npy311-bar-2.3_1 is vulnerable:\n'
         return 1
       fi
       ;;
-    upgrade)
+    *" upgrade "*)
       echo "$@"
       [ -n "$FAKE_PKG_NO_FIX" ] || touch "$BATS_TEST_TMPDIR/upgraded"
       ;;
@@ -94,8 +94,8 @@ _fake_pkg() {
   SUDO=_fake_pkg
   run jail_audit_fix
   [ "$status" -eq 0 ]
-  [[ "$output" == *"pkg -j web upgrade -y libfoo"* ]]
-  [[ "$output" == *"pkg -j web upgrade -y py311-bar"* ]]
+  [[ "$output" == *"pkg -o PKG_RWHICH_DATABASE=NO -j web upgrade -y libfoo"* ]]
+  [[ "$output" == *"pkg -o PKG_RWHICH_DATABASE=NO -j web upgrade -y py311-bar"* ]]
   [[ "$output" != *"-j dns"* ]]
 }
 
